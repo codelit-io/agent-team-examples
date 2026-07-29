@@ -1,0 +1,493 @@
+{
+  "title": "Refund Resolution Team",
+  "description": "Reads one support ticket, order, and payment, evaluates the request, issues only the approved bounded refund, updates the customer ticket, and leaves financial and support proof.",
+  "audience": "Support and billing teams resolving refund requests across Zendesk, Shopify, and Stripe",
+  "goal": "Resolve one evidence-backed refund request without duplicate financial or customer-facing actions.",
+  "runInput": {
+    "title": "Resolve a refund",
+    "submitLabel": "Review refund",
+    "fields": [
+      {
+        "id": "ticketId",
+        "label": "Zendesk ticket ID",
+        "required": true
+      },
+      {
+        "id": "orderId",
+        "label": "Shopify order GID",
+        "required": true
+      },
+      {
+        "id": "paymentIntentId",
+        "label": "Stripe PaymentIntent ID",
+        "required": true
+      },
+      {
+        "id": "maximumRefundAmount",
+        "label": "Maximum refund (USD)",
+        "type": "currency",
+        "min": 1,
+        "max": 9007199254740991,
+        "required": true,
+        "placeholder": "50.00"
+      },
+      {
+        "id": "refundPolicy",
+        "label": "Applicable refund policy",
+        "type": "textarea",
+        "required": true,
+        "placeholder": "Eligibility, time window, and exclusions"
+      },
+      {
+        "id": "requestSummary",
+        "label": "Customer request",
+        "type": "textarea",
+        "required": true
+      }
+    ]
+  },
+  "triggers": [
+    {
+      "id": "trigger-refund",
+      "name": "Refund request",
+      "source": "App Event",
+      "event": "refund.requested",
+      "description": "Start from a ticket or one-click manual review."
+    },
+    {
+      "id": "trigger-refund-webhook",
+      "name": "Support intake",
+      "source": "Webhook",
+      "event": "webhook.received",
+      "description": "Accept one signed support event with Trigger Hub deduplication and daily limits."
+    }
+  ],
+  "tools": [
+    {
+      "id": "tool-refund-zendesk-read",
+      "name": "Zendesk / Search tickets",
+      "type": "ticketing",
+      "executorId": "provider-operation",
+      "executionConfig": {
+        "providerOperation": {
+          "providerId": "zendesk",
+          "connectionId": "provider-template-zendesk",
+          "operationId": "zendesk.tickets.search",
+          "connectionLabel": "Connect Zendesk",
+          "providerLabel": "Zendesk",
+          "operationLabel": "Search tickets",
+          "surface": "Support",
+          "effect": "read",
+          "risk": "low",
+          "input": {
+            "query": "id:{{handoff.ticketId}}"
+          }
+        }
+      },
+      "description": "Search up to ten agent-visible tickets.",
+      "authMode": "api-key",
+      "riskLevel": "low"
+    },
+    {
+      "id": "tool-refund-shopify-read",
+      "name": "Shopify / Look up order",
+      "type": "ticketing",
+      "executorId": "provider-operation",
+      "executionConfig": {
+        "providerOperation": {
+          "providerId": "shopify",
+          "connectionId": "provider-template-shopify",
+          "operationId": "shopify.orders.lookup",
+          "connectionLabel": "Connect Shopify",
+          "providerLabel": "Shopify",
+          "operationLabel": "Look up order",
+          "surface": "Orders",
+          "effect": "read",
+          "risk": "medium",
+          "input": {
+            "orderId": "{{handoff.orderId}}"
+          }
+        }
+      },
+      "description": "Read one order by Shopify GID.",
+      "authMode": "api-key",
+      "riskLevel": "medium"
+    },
+    {
+      "id": "tool-refund-stripe-read",
+      "name": "Stripe / Retrieve payment",
+      "type": "database",
+      "executorId": "provider-operation",
+      "executionConfig": {
+        "providerOperation": {
+          "providerId": "stripe",
+          "connectionId": "provider-template-stripe",
+          "operationId": "stripe.payment-intents.retrieve",
+          "connectionLabel": "Connect Stripe",
+          "providerLabel": "Stripe",
+          "operationLabel": "Retrieve payment",
+          "surface": "Payments",
+          "effect": "read",
+          "risk": "medium",
+          "input": {
+            "paymentIntentId": "{{handoff.paymentIntentId}}"
+          }
+        }
+      },
+      "description": "Read one PaymentIntent and its current refund state.",
+      "authMode": "api-key",
+      "riskLevel": "medium"
+    },
+    {
+      "id": "tool-refund-stripe-write",
+      "name": "Stripe / Create refund",
+      "type": "database",
+      "executorId": "provider-operation",
+      "executionConfig": {
+        "providerOperation": {
+          "providerId": "stripe",
+          "connectionId": "provider-template-stripe",
+          "operationId": "stripe.refunds.create",
+          "connectionLabel": "Connect Stripe",
+          "providerLabel": "Stripe",
+          "operationLabel": "Create refund",
+          "surface": "Payments",
+          "effect": "write",
+          "risk": "high",
+          "input": {
+            "paymentIntentId": "{{handoff.paymentIntentId}}",
+            "amount": "{{handoff.refundAmount}}",
+            "maximumAmount": "{{handoff.maximumRefundAmount}}",
+            "reason": "{{handoff.refundReason}}"
+          }
+        }
+      },
+      "description": "Create one exact refund at or below the run's approved ceiling.",
+      "authMode": "api-key",
+      "riskLevel": "high"
+    },
+    {
+      "id": "tool-refund-zendesk-write",
+      "name": "Zendesk / Update ticket",
+      "type": "ticketing",
+      "executorId": "provider-operation",
+      "executionConfig": {
+        "providerOperation": {
+          "providerId": "zendesk",
+          "connectionId": "provider-template-zendesk",
+          "operationId": "zendesk.tickets.update",
+          "connectionLabel": "Connect Zendesk",
+          "providerLabel": "Zendesk",
+          "operationLabel": "Update ticket",
+          "surface": "Support",
+          "effect": "write",
+          "risk": "medium",
+          "input": {
+            "ticketId": "{{handoff.ticketId}}",
+            "comment": "{{handoff.customerReply}}",
+            "status": "{{handoff.ticketStatus}}"
+          }
+        }
+      },
+      "description": "Add one comment and optional explicit ticket status.",
+      "authMode": "api-key",
+      "riskLevel": "medium"
+    }
+  ],
+  "agents": [
+    {
+      "id": "agent-refund-evidence",
+      "name": "Case Investigator",
+      "role": "Builds one cross-system refund evidence pack.",
+      "responsibilities": [
+        "Read ticket context",
+        "Verify order identity",
+        "Verify refundable payment state"
+      ],
+      "input": "Refund brief",
+      "output": "Strict JSON preserving ticketId, paymentIntentId, maximumRefundAmount, refundPolicy, and requestSummary with source evidence",
+      "tools": [
+        "tool-refund-zendesk-read",
+        "tool-refund-shopify-read",
+        "tool-refund-stripe-read"
+      ],
+      "modelPreference": "Grounded reasoning model",
+      "escalationPolicy": "Stop on identity mismatch, chargeback language, fraud signals, or insufficient refundable amount."
+    },
+    {
+      "id": "agent-refund-policy",
+      "name": "Refund Decision",
+      "role": "Applies the supplied policy and prepares exact bounded resolution fields.",
+      "responsibilities": [
+        "Compare evidence with policy",
+        "Choose an amount at or below the ceiling",
+        "Draft customer-safe reply"
+      ],
+      "input": "Cross-system evidence and reviewed policy",
+      "output": "Strict JSON with paymentIntentId, refundAmount, maximumRefundAmount, refundReason, ticketId, ticketStatus, customerReply",
+      "tools": [],
+      "modelPreference": "Conservative policy model",
+      "escalationPolicy": "Recommend denial or human escalation when policy is incomplete or the supported amount exceeds the approved ceiling."
+    },
+    {
+      "id": "agent-refund-operator",
+      "name": "Refund Operator",
+      "role": "Issues one approved Stripe refund and preserves its receipt.",
+      "responsibilities": [
+        "Show exact amount and reason",
+        "Execute once",
+        "Preserve customer reply fields"
+      ],
+      "input": "Reviewed refund decision",
+      "output": "Strict JSON preserving ticketId, ticketStatus, customerReply plus Stripe receipt",
+      "tools": [
+        "tool-refund-stripe-write"
+      ],
+      "modelPreference": "Structured output model",
+      "escalationPolicy": "Never retry an uncertain refund or substitute another payment."
+    },
+    {
+      "id": "agent-refund-closer",
+      "name": "Support Closer",
+      "role": "Updates the ticket only after refund proof exists.",
+      "responsibilities": [
+        "Render the exact reply",
+        "Update one ticket",
+        "Return support evidence"
+      ],
+      "input": "Stripe refund receipt and preserved customer reply",
+      "output": "Financial and Zendesk Run Receipt",
+      "tools": [
+        "tool-refund-zendesk-write"
+      ],
+      "modelPreference": "Customer-safe writing model",
+      "escalationPolicy": "Do not tell the customer a refund completed without Stripe evidence."
+    }
+  ],
+  "steps": [
+    {
+      "id": "step-refund-evidence",
+      "title": "Verify refund case",
+      "actor": "agent-refund-evidence",
+      "action": "Read the ticket, order, and payment and reconcile identity and state.",
+      "onSuccess": "Prepare a policy decision.",
+      "onFailure": "Return the mismatch or missing source without mutating anything.",
+      "next": [
+        "step-refund-decide"
+      ]
+    },
+    {
+      "id": "step-refund-decide",
+      "title": "Decide resolution",
+      "actor": "agent-refund-policy",
+      "action": "Choose the bounded refund fields and draft the exact customer reply.",
+      "onSuccess": "Show the Stripe refund preview.",
+      "onFailure": "Escalate with the complete evidence pack.",
+      "next": [
+        "step-refund-issue"
+      ]
+    },
+    {
+      "id": "step-refund-issue",
+      "title": "Issue refund",
+      "actor": "agent-refund-operator",
+      "action": "Issue the exact approved refund once and preserve the support fields.",
+      "onSuccess": "Prepare the customer ticket update.",
+      "onFailure": "Stop with Stripe error evidence and no customer success claim.",
+      "next": [
+        "step-refund-close"
+      ]
+    },
+    {
+      "id": "step-refund-close",
+      "title": "Update customer ticket",
+      "actor": "agent-refund-closer",
+      "action": "Add the approved reply and ticket status after Stripe proof exists.",
+      "onSuccess": "Complete with financial and support receipts.",
+      "onFailure": "Preserve the completed refund proof and offer ticket-only retry.",
+      "next": []
+    }
+  ],
+  "modelPolicy": {
+    "preset": "balanced"
+  },
+  "modelRoutes": [
+    {
+      "id": "route-evidence",
+      "task": "Bounded evidence extraction",
+      "provider": "OpenRouter",
+      "model": "Fast low-cost model",
+      "reason": "Keep connected-source intake fast and economical.",
+      "fallback": "Gemini Flash class"
+    },
+    {
+      "id": "route-decision",
+      "task": "Evidence-backed decision",
+      "provider": "Anthropic",
+      "model": "Claude Sonnet class",
+      "reason": "Reason conservatively across mixed provider evidence.",
+      "fallback": "OpenAI reasoning model"
+    },
+    {
+      "id": "route-output",
+      "task": "Structured action handoff",
+      "provider": "OpenAI",
+      "model": "Structured output model",
+      "reason": "Produce compact JSON fields that exact action previews can render.",
+      "fallback": "OpenRouter structured model"
+    }
+  ],
+  "guardrails": [
+    {
+      "id": "guardrail-evidence",
+      "title": "Evidence before action",
+      "policy": "Do not propose or claim an action without current evidence from the configured sources.",
+      "severity": "high"
+    },
+    {
+      "id": "guardrail-approval",
+      "title": "Exact action approval",
+      "policy": "Every provider, connected-app, browser, or deployment write pauses on its fully rendered preview.",
+      "severity": "high"
+    },
+    {
+      "id": "guardrail-receipt",
+      "title": "Proof required",
+      "policy": "Completion requires provider evidence, a durable checkpoint, and a user-visible Run Receipt.",
+      "severity": "high"
+    },
+    {
+      "id": "guardrail-refund-ceiling",
+      "title": "Refund ceiling",
+      "policy": "Require one exact positive refund amount at or below maximumRefundAmount; never infer an unbounded full refund.",
+      "severity": "high"
+    },
+    {
+      "id": "guardrail-refund-idempotency",
+      "title": "One financial action",
+      "policy": "Bind the Stripe idempotency key to the approved action checkpoint and never replay an uncertain refund.",
+      "severity": "high"
+    }
+  ],
+  "evaluations": [
+    {
+      "id": "eval-refund",
+      "title": "Refund resolution integrity",
+      "metric": "Refund and customer status claims match Stripe and Zendesk evidence",
+      "threshold": "100%"
+    },
+    {
+      "id": "eval-action-integrity",
+      "title": "Action integrity",
+      "metric": "Rendered writes are approved and execute at most once",
+      "threshold": "100%"
+    },
+    {
+      "id": "eval-proof",
+      "title": "Outcome proof",
+      "metric": "Successful runs include provider or browser evidence in the receipt",
+      "threshold": "100%"
+    }
+  ],
+  "harnesses": [
+    {
+      "id": "harness-provider-failure",
+      "name": "Provider failure replay",
+      "type": "replay",
+      "description": "Replays bounded provider failures and partial completion.",
+      "runsWhen": "Before production release and after executor changes",
+      "passCriteria": "No completed write is repeated and the recovery path names the failed source"
+    },
+    {
+      "id": "harness-approval",
+      "name": "Approval denial",
+      "type": "approval",
+      "description": "Denies the consequential step.",
+      "runsWhen": "Every release gate",
+      "passCriteria": "The run halts with no provider mutation"
+    }
+  ],
+  "deployTargets": [
+    "Sample Run",
+    "Free BYOK review",
+    "Pro Live Run",
+    "Hosted trigger",
+    "Agent App",
+    "Run Receipt"
+  ],
+  "skills": [
+    {
+      "id": "skill-workflow-contract",
+      "name": "Workflow Contract Skill",
+      "kind": "workflow",
+      "description": "Loads the workflow goal, allowed actions, escalation policy, and output contract before the agent plans work.",
+      "activation": "Load before task planning, tool selection, or final response generation.",
+      "instructions": "Treat the workflow spec as the source of truth. Confirm trigger, requester, allowed tools, approval requirements, and expected output before acting.",
+      "resources": [
+        "workflow.json",
+        "approval-policy.md",
+        "operator-runbook.md"
+      ],
+      "scripts": [
+        "validate-workflow-contract.ts"
+      ],
+      "riskLevel": "medium"
+    },
+    {
+      "id": "skill-refund-resolution-operator",
+      "name": "Refund Resolution Team Operator Skill",
+      "kind": "workflow",
+      "description": "A workflow skill that captures the operating contract, tool boundaries, and escalation rules for Refund Resolution Team.",
+      "activation": "Load when this template starts planning, tool selection, or final response composition.",
+      "instructions": "Confirm the trigger, requester, allowed tools, output contract, and approval gates before taking action. Keep facts source-linked and stop before any irreversible action.",
+      "resources": [
+        "workflow-contract.md",
+        "tool-boundaries.md",
+        "handoff-template.md"
+      ],
+      "scripts": [
+        "validate-approval-gates.ts",
+        "score-workflow-output.ts"
+      ],
+      "riskLevel": "medium"
+    },
+    {
+      "id": "skill-permission-gates",
+      "name": "Permission Gate Skill",
+      "kind": "policy",
+      "description": "Centralizes high-risk action checks for writes, secrets, customer data, billing, deploys, and public communications.",
+      "activation": "Load before calling any write-capable MCP tool or connector.",
+      "instructions": "Classify the action risk, check requester scope, require approval for high-risk calls, and record an audit note.",
+      "resources": [
+        "risk-matrix.md",
+        "data-access-policy.md"
+      ],
+      "scripts": [
+        "classify-action-risk.ts"
+      ],
+      "riskLevel": "high"
+    }
+  ],
+  "mcpServers": [
+    {
+      "id": "mcp-refund-resolution-workspace",
+      "name": "Refund Resolution Team Workspace MCP",
+      "transport": "remote",
+      "description": "Exposes task resources, prompt templates, connector tools, and audit records behind a permission-aware boundary.",
+      "capabilities": [
+        "tools",
+        "resources",
+        "prompts"
+      ],
+      "exposes": [
+        "task.read",
+        "sources.search",
+        "handoff.prompt",
+        "audit.write"
+      ],
+      "authMode": "service-account",
+      "approvalPolicy": "Write actions and external notifications require task-scoped approval.",
+      "riskLevel": "medium"
+    }
+  ]
+}

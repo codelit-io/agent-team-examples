@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "examples": [
+    {
+      "name": "release-proof",
+      "workflow": "examples/release-proof/agent-workflow/workflow.json",
+      "template": "autonomous-release-team",
+      "openInCodelit": "https://codelit.io/agents/autonomous-release-team?sample=1&source=github&utm_source=github&utm_medium=repository&utm_campaign=github_open_source&utm_content=agent-team-examples_release-proof"
+    },
+    {
+      "name": "incident-response",
+      "workflow": "examples/incident-response/agent-workflow/workflow.json",
+      "template": "incident-response-team",
+      "openInCodelit": "https://codelit.io/agents/incident-response-team?sample=1&source=github&utm_source=github&utm_medium=repository&utm_campaign=github_open_source&utm_content=agent-team-examples_incident-response"
+    },
+    {
+      "name": "refund-resolution",
+      "workflow": "examples/refund-resolution/agent-workflow/workflow.json",
+      "template": "refund-resolution-team",
+      "openInCodelit": "https://codelit.io/agents/refund-resolution-team?sample=1&source=github&utm_source=github&utm_medium=repository&utm_campaign=github_open_source&utm_content=agent-team-examples_refund-resolution"
+    },
+    {
+      "name": "lead-qualification",
+      "workflow": "examples/lead-qualification/agent-workflow/workflow.json",
+      "template": "leadflow-inbound-lead-qualification-team",
+      "openInCodelit": "https://codelit.io/agents/leadflow-inbound-lead-qualification-team?sample=1&source=github&utm_source=github&utm_medium=repository&utm_campaign=github_open_source&utm_content=agent-team-examples_lead-qualification"
+    },
+    {
+      "name": "knowledge-research",
+      "workflow": "examples/knowledge-research/agent-workflow/workflow.json",
+      "template": "knowledge-operations-team",
+      "openInCodelit": "https://codelit.io/agents/knowledge-operations-team?sample=1&source=github&utm_source=github&utm_medium=repository&utm_campaign=github_open_source&utm_content=agent-team-examples_knowledge-research"
+    }
+  ]
+}

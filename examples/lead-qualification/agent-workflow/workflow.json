@@ -1,0 +1,288 @@
+{
+  "title": "LeadFlow: Inbound Lead Qualification Team",
+  "description": "Qualifies an inbound lead against the team's real ICP, explains the score, pauses on ambiguous routing, and returns a signed handoff to the CRM or automation that sent it.",
+  "audience": "Founder-led sales and lean revenue teams that need consistent lead qualification without adding another sales platform",
+  "goal": "Turn each inbound lead event into an evidence-backed priority, owner, and next action in one run.",
+  "triggers": [
+    {
+      "id": "trigger-lead-webhook",
+      "name": "Inbound lead",
+      "source": "Webhook",
+      "event": "lead.created",
+      "description": "Accept lead fields and context from a form, CRM, Zapier, Make, or a product event."
+    },
+    {
+      "id": "trigger-lead-manual",
+      "name": "Manual lead review",
+      "source": "App Event",
+      "event": "lead.review.requested",
+      "description": "Let a teammate paste one lead into an in-tab run."
+    }
+  ],
+  "tools": [
+    {
+      "id": "tool-icp",
+      "name": "Notion",
+      "type": "knowledge",
+      "connectorId": "notion",
+      "executorId": "connector-read",
+      "description": "Read the selected ICP, qualification rubric, disqualifiers, territories, and owner rules.",
+      "authMode": "oauth",
+      "riskLevel": "low"
+    }
+  ],
+  "agents": [
+    {
+      "id": "agent-lead-intake",
+      "name": "Lead Intake",
+      "role": "Normalizes the event into a compact lead profile.",
+      "responsibilities": [
+        "Validate available fields",
+        "Separate facts from missing data",
+        "Identify the requested outcome"
+      ],
+      "input": "Webhook payload or manual lead brief",
+      "output": "Normalized lead profile and missing fields",
+      "tools": [],
+      "modelPreference": "Fast classification model",
+      "escalationPolicy": "Continue with explicit unknowns instead of inventing missing firmographic data."
+    },
+    {
+      "id": "agent-lead-qualifier",
+      "name": "ICP Qualifier",
+      "role": "Scores fit using the connected qualification rules.",
+      "responsibilities": [
+        "Read the ICP rubric",
+        "Score positive and negative signals",
+        "Explain confidence"
+      ],
+      "input": "Lead profile and selected ICP page",
+      "output": "Fit score, evidence, confidence, and route",
+      "tools": [
+        "tool-icp"
+      ],
+      "modelPreference": "Balanced reasoning model",
+      "escalationPolicy": "Route low-confidence or conflicting signals to human review."
+    },
+    {
+      "id": "agent-lead-router",
+      "name": "Handoff Writer",
+      "role": "Packages an approved decision for the originating system.",
+      "responsibilities": [
+        "Name the owner",
+        "Recommend the next action",
+        "Produce bounded structured output"
+      ],
+      "input": "Qualification decision and approval",
+      "output": "Priority, owner, rationale, and next action",
+      "tools": [],
+      "modelPreference": "Structured output model",
+      "escalationPolicy": "Never claim the CRM was mutated; return the decision through Codelit's result webhook."
+    }
+  ],
+  "steps": [
+    {
+      "id": "step-intake",
+      "title": "Normalize lead",
+      "actor": "agent-lead-intake",
+      "action": "Parse the trigger payload into facts, unknowns, and qualification inputs.",
+      "onSuccess": "Load the team's ICP rules.",
+      "onFailure": "Return the exact missing fields without guessing.",
+      "next": [
+        "step-score"
+      ]
+    },
+    {
+      "id": "step-score",
+      "title": "Score against ICP",
+      "actor": "agent-lead-qualifier",
+      "action": "Compare the lead with the selected Notion rubric and explain every material score.",
+      "onSuccess": "Prepare the proposed route.",
+      "onFailure": "Return an unscored lead with the unavailable source named.",
+      "next": [
+        "step-approve"
+      ]
+    },
+    {
+      "id": "step-approve",
+      "title": "Approve routing",
+      "actor": "human",
+      "action": "Review ambiguous, low-confidence, or high-value routing before the result leaves Codelit.",
+      "onSuccess": "Package the handoff.",
+      "onFailure": "Hold the lead with reviewer feedback.",
+      "next": [
+        "step-handoff"
+      ],
+      "handoffMode": "needs-approval"
+    },
+    {
+      "id": "step-handoff",
+      "title": "Return lead handoff",
+      "actor": "agent-lead-router",
+      "action": "Return the approved score, rationale, owner, and next action in the run result.",
+      "onSuccess": "Deliver the signed result webhook when configured.",
+      "onFailure": "Keep the result in run history for manual recovery.",
+      "next": []
+    }
+  ],
+  "modelPolicy": {
+    "preset": "balanced"
+  },
+  "modelRoutes": [
+    {
+      "id": "route-intake",
+      "task": "Fast intake and classification",
+      "provider": "OpenRouter",
+      "model": "Fast low-cost model",
+      "reason": "Keeps event-driven intake quick and inexpensive.",
+      "fallback": "Gemini Flash class"
+    },
+    {
+      "id": "route-decision",
+      "task": "Evidence-backed decision",
+      "provider": "Anthropic",
+      "model": "Claude Sonnet class",
+      "reason": "Strong structured reasoning over the event and connected source.",
+      "fallback": "OpenAI reasoning model"
+    },
+    {
+      "id": "route-output",
+      "task": "Structured handoff",
+      "provider": "OpenAI",
+      "model": "GPT mini class",
+      "reason": "Produces compact, predictable output for people and result webhooks.",
+      "fallback": "OpenRouter structured model"
+    }
+  ],
+  "guardrails": [
+    {
+      "id": "guardrail-source-scope",
+      "title": "One-source scope",
+      "policy": "Read only the connected source selected for this run and never infer access to other systems.",
+      "severity": "high"
+    },
+    {
+      "id": "guardrail-human-decision",
+      "title": "Human decision gate",
+      "policy": "Recommendations may be automated, but consequential routing, rejection, publishing, or customer action requires approval.",
+      "severity": "high"
+    },
+    {
+      "id": "guardrail-webhook-output",
+      "title": "Bounded result output",
+      "policy": "Return a concise result without credentials or sensitive source excerpts; hosted delivery is signed by Codelit.",
+      "severity": "medium"
+    }
+  ],
+  "evaluations": [
+    {
+      "id": "eval-lead-routing",
+      "title": "Lead routing agreement",
+      "metric": "Agent priority and owner match reviewed sales decisions",
+      "threshold": "85% before automatic downstream routing"
+    },
+    {
+      "id": "eval-approval",
+      "title": "Approval integrity",
+      "metric": "Consequential recommendations pause before the final handoff",
+      "threshold": "100%"
+    },
+    {
+      "id": "eval-output",
+      "title": "Webhook output quality",
+      "metric": "Terminal results include decision, evidence, confidence, and next owner",
+      "threshold": "95%"
+    }
+  ],
+  "deployTargets": [
+    "In-tab BYOK run",
+    "Hosted webhook trigger",
+    "Signed result webhook",
+    "Run history and approval inbox"
+  ],
+  "skills": [
+    {
+      "id": "skill-workflow-contract",
+      "name": "Workflow Contract Skill",
+      "kind": "workflow",
+      "description": "Loads the workflow goal, allowed actions, escalation policy, and output contract before the agent plans work.",
+      "activation": "Load before task planning, tool selection, or final response generation.",
+      "instructions": "Treat the workflow spec as the source of truth. Confirm trigger, requester, allowed tools, approval requirements, and expected output before acting.",
+      "resources": [
+        "workflow.json",
+        "approval-policy.md",
+        "operator-runbook.md"
+      ],
+      "scripts": [
+        "validate-workflow-contract.ts"
+      ],
+      "riskLevel": "medium"
+    },
+    {
+      "id": "skill-lead-flow-operator",
+      "name": "LeadFlow Operator Skill",
+      "kind": "workflow",
+      "description": "A workflow skill that captures the operating contract, tool boundaries, and escalation rules for LeadFlow: Inbound Lead Qualification Team.",
+      "activation": "Load when this template starts planning, tool selection, or final response composition.",
+      "instructions": "Confirm the trigger, requester, allowed tools, output contract, and approval gates before taking action. Keep facts source-linked and stop before any irreversible action.",
+      "resources": [
+        "workflow-contract.md",
+        "tool-boundaries.md",
+        "handoff-template.md"
+      ],
+      "scripts": [
+        "validate-approval-gates.ts",
+        "score-workflow-output.ts"
+      ],
+      "riskLevel": "medium"
+    },
+    {
+      "id": "skill-permission-gates",
+      "name": "Permission Gate Skill",
+      "kind": "policy",
+      "description": "Centralizes high-risk action checks for writes, secrets, customer data, billing, deploys, and public communications.",
+      "activation": "Load before calling any write-capable MCP tool or connector.",
+      "instructions": "Classify the action risk, check requester scope, require approval for high-risk calls, and record an audit note.",
+      "resources": [
+        "risk-matrix.md",
+        "data-access-policy.md"
+      ],
+      "scripts": [
+        "classify-action-risk.ts"
+      ],
+      "riskLevel": "high"
+    }
+  ],
+  "mcpServers": [
+    {
+      "id": "mcp-lead-flow-workspace",
+      "name": "LeadFlow Workspace MCP",
+      "transport": "remote",
+      "description": "Exposes task resources, prompt templates, connector tools, and audit records behind a permission-aware boundary.",
+      "capabilities": [
+        "tools",
+        "resources",
+        "prompts"
+      ],
+      "exposes": [
+        "task.read",
+        "sources.search",
+        "handoff.prompt",
+        "audit.write"
+      ],
+      "authMode": "service-account",
+      "approvalPolicy": "Write actions and external notifications require task-scoped approval.",
+      "riskLevel": "medium"
+    }
+  ],
+  "harnesses": [
+    {
+      "id": "harness-lead-flow-release",
+      "name": "LeadFlow Release Harness",
+      "type": "eval",
+      "description": "Runs scenario checks, permission checks, and output-quality gates before the workflow is promoted.",
+      "runsWhen": "Before production rollout and whenever prompts, tools, or policies change.",
+      "passCriteria": "Critical scenarios pass, sources are present for factual claims, and approval gates fire for risky actions."
+    }
+  ]
+}

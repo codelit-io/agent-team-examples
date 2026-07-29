@@ -1,0 +1,480 @@
+{
+  "title": "Incident Response Team",
+  "description": "Correlates Sentry, Datadog, PagerDuty, and deployment evidence, proposes one bounded mitigation, pauses on the exact actions, and leaves status proof for responders.",
+  "audience": "Lean engineering and on-call teams handling production incidents",
+  "goal": "Diagnose one active incident, execute only the approved mitigation, notify responders, and preserve a replayable receipt.",
+  "runInput": {
+    "title": "Respond to an incident",
+    "submitLabel": "Investigate incident",
+    "fields": [
+      {
+        "id": "alertQuery",
+        "label": "Sentry issue query",
+        "required": true,
+        "placeholder": "is:unresolved checkout"
+      },
+      {
+        "id": "serviceId",
+        "label": "PagerDuty service ID",
+        "required": true
+      },
+      {
+        "id": "incidentId",
+        "label": "PagerDuty incident ID",
+        "required": true
+      },
+      {
+        "id": "rollbackDeploymentId",
+        "label": "Last verified deployment ID",
+        "required": true,
+        "placeholder": "dpl_..."
+      },
+      {
+        "id": "incidentSummary",
+        "label": "Current impact",
+        "type": "textarea",
+        "required": true
+      }
+    ]
+  },
+  "triggers": [
+    {
+      "id": "trigger-incident",
+      "name": "Incident alert",
+      "source": "Webhook",
+      "event": "incident.opened",
+      "description": "Start from an alert or one-click responder launch."
+    }
+  ],
+  "tools": [
+    {
+      "id": "tool-incident-sentry",
+      "name": "Sentry / List issues",
+      "type": "runtime",
+      "executorId": "provider-operation",
+      "executionConfig": {
+        "providerOperation": {
+          "providerId": "sentry",
+          "connectionId": "provider-template-sentry",
+          "operationId": "sentry.issues.list",
+          "connectionLabel": "Connect Sentry",
+          "providerLabel": "Sentry",
+          "operationLabel": "List issues",
+          "surface": "Issues",
+          "effect": "read",
+          "risk": "low",
+          "input": {
+            "query": "{{handoff.alertQuery}}"
+          }
+        }
+      },
+      "description": "Read up to ten organization issues matching a Sentry query.",
+      "authMode": "api-key",
+      "riskLevel": "low"
+    },
+    {
+      "id": "tool-incident-datadog",
+      "name": "Datadog / List monitors",
+      "type": "runtime",
+      "executorId": "provider-operation",
+      "executionConfig": {
+        "providerOperation": {
+          "providerId": "datadog",
+          "connectionId": "provider-template-datadog",
+          "operationId": "datadog.monitors.list",
+          "connectionLabel": "Connect Datadog",
+          "providerLabel": "Datadog",
+          "operationLabel": "List monitors",
+          "surface": "Observability",
+          "effect": "read",
+          "risk": "low",
+          "input": {
+            "groupStates": "alert,warn"
+          }
+        }
+      },
+      "description": "Read a bounded list of alerting monitors.",
+      "authMode": "api-key",
+      "riskLevel": "low"
+    },
+    {
+      "id": "tool-incident-pagerduty-read",
+      "name": "PagerDuty / List incidents",
+      "type": "runtime",
+      "executorId": "provider-operation",
+      "executionConfig": {
+        "providerOperation": {
+          "providerId": "pagerduty",
+          "connectionId": "provider-template-pagerduty",
+          "operationId": "pagerduty.incidents.list",
+          "connectionLabel": "Connect PagerDuty",
+          "providerLabel": "PagerDuty",
+          "operationLabel": "List incidents",
+          "surface": "Incidents",
+          "effect": "read",
+          "risk": "low",
+          "input": {
+            "serviceId": "{{handoff.serviceId}}"
+          }
+        }
+      },
+      "description": "Read a bounded list of triggered and acknowledged incidents.",
+      "authMode": "api-key",
+      "riskLevel": "low"
+    },
+    {
+      "id": "tool-incident-vercel-read",
+      "name": "Vercel deployment context",
+      "type": "runtime",
+      "connectorId": "vercel",
+      "executorId": "connector-read",
+      "description": "Read recent deployment state for the selected project.",
+      "authMode": "oauth",
+      "riskLevel": "low"
+    },
+    {
+      "id": "tool-incident-rollback",
+      "name": "Roll back Vercel deployment",
+      "type": "runtime",
+      "connectorId": "vercel",
+      "executorId": "connector-action",
+      "executionConfig": {
+        "connectorAction": {
+          "operation": "vercel.rollback",
+          "deploymentId": "{{handoff.rollbackDeploymentId}}",
+          "rollbackReason": "{{handoff.rollbackReason}}"
+        }
+      },
+      "description": "Restore the exact reviewed last-known-good deployment.",
+      "authMode": "oauth",
+      "riskLevel": "high"
+    },
+    {
+      "id": "tool-incident-ack",
+      "name": "PagerDuty / Acknowledge incident",
+      "type": "runtime",
+      "executorId": "provider-operation",
+      "executionConfig": {
+        "providerOperation": {
+          "providerId": "pagerduty",
+          "connectionId": "provider-template-pagerduty",
+          "operationId": "pagerduty.incidents.acknowledge",
+          "connectionLabel": "Connect PagerDuty",
+          "providerLabel": "PagerDuty",
+          "operationLabel": "Acknowledge incident",
+          "surface": "Incidents",
+          "effect": "write",
+          "risk": "high",
+          "input": {
+            "incidentId": "{{handoff.incidentId}}"
+          }
+        }
+      },
+      "description": "Acknowledge one reviewed incident as the connected user.",
+      "authMode": "api-key",
+      "riskLevel": "high"
+    },
+    {
+      "id": "tool-incident-slack",
+      "name": "Post incident status",
+      "type": "communication",
+      "connectorId": "slack",
+      "executorId": "connector-action",
+      "executionConfig": {
+        "connectorAction": {
+          "operation": "slack.send-message",
+          "messageTemplate": "{{handoff.channelUpdate}}"
+        }
+      },
+      "description": "Post mitigation status and evidence to the selected incident channel.",
+      "authMode": "oauth",
+      "riskLevel": "medium"
+    }
+  ],
+  "agents": [
+    {
+      "id": "agent-incident-evidence",
+      "name": "Incident Investigator",
+      "role": "Correlates current alerts, incidents, and deployment context.",
+      "responsibilities": [
+        "Gather bounded evidence",
+        "Separate impact from hypothesis",
+        "Preserve incident identifiers"
+      ],
+      "input": "Incident brief",
+      "output": "Strict JSON preserving incidentId and rollbackDeploymentId with evidence and confidence",
+      "tools": [
+        "tool-incident-sentry",
+        "tool-incident-datadog",
+        "tool-incident-pagerduty-read",
+        "tool-incident-vercel-read"
+      ],
+      "modelPreference": "Long-context reasoning model",
+      "escalationPolicy": "Escalate when the affected service, owner, or safe deployment target is ambiguous."
+    },
+    {
+      "id": "agent-incident-commander",
+      "name": "Incident Commander",
+      "role": "Chooses the smallest evidence-supported mitigation.",
+      "responsibilities": [
+        "Rank hypotheses",
+        "Choose rollback or no-action",
+        "Draft responder update"
+      ],
+      "input": "Correlated incident evidence",
+      "output": "Strict JSON with incidentId, rollbackDeploymentId, rollbackReason, and channelUpdate",
+      "tools": [],
+      "modelPreference": "Conservative reasoning model",
+      "escalationPolicy": "Recommend no mutation when evidence does not support rollback."
+    },
+    {
+      "id": "agent-incident-operator",
+      "name": "Mitigation Operator",
+      "role": "Executes the exact rollback and acknowledgement after approval.",
+      "responsibilities": [
+        "Render exact actions",
+        "Pause for approval",
+        "Preserve partial completion"
+      ],
+      "input": "Reviewed mitigation JSON",
+      "output": "Strict JSON with channelUpdate and provider receipts",
+      "tools": [
+        "tool-incident-rollback",
+        "tool-incident-ack"
+      ],
+      "modelPreference": "Structured output model",
+      "escalationPolicy": "Do not replay a completed provider action after partial failure."
+    },
+    {
+      "id": "agent-incident-reporter",
+      "name": "Status Reporter",
+      "role": "Posts the verified mitigation state to responders.",
+      "responsibilities": [
+        "Summarize only completed actions",
+        "Include evidence references",
+        "Name the next owner"
+      ],
+      "input": "Mitigation receipts",
+      "output": "Slack proof and Run Receipt",
+      "tools": [
+        "tool-incident-slack"
+      ],
+      "modelPreference": "Concise writing model",
+      "escalationPolicy": "Never state that rollback or acknowledgement completed without provider evidence."
+    }
+  ],
+  "steps": [
+    {
+      "id": "step-incident-evidence",
+      "title": "Gather incident evidence",
+      "actor": "agent-incident-evidence",
+      "action": "Correlate current Sentry, Datadog, PagerDuty, and Vercel evidence.",
+      "onSuccess": "Prepare a bounded mitigation decision.",
+      "onFailure": "Return the unavailable source and preserve the active incident identifiers.",
+      "next": [
+        "step-incident-decide"
+      ]
+    },
+    {
+      "id": "step-incident-decide",
+      "title": "Choose mitigation",
+      "actor": "agent-incident-commander",
+      "action": "Choose rollback or no-action from current evidence and output exact action fields.",
+      "onSuccess": "Show the mitigation actions for approval.",
+      "onFailure": "Hand the evidence pack to the on-call owner.",
+      "next": [
+        "step-incident-mitigate"
+      ]
+    },
+    {
+      "id": "step-incident-mitigate",
+      "title": "Apply mitigation",
+      "actor": "agent-incident-operator",
+      "action": "Execute only the approved rollback and incident acknowledgement.",
+      "onSuccess": "Prepare a provider-evidenced status update.",
+      "onFailure": "Preserve completed receipts and stop before retrying.",
+      "next": [
+        "step-incident-report"
+      ]
+    },
+    {
+      "id": "step-incident-report",
+      "title": "Notify responders",
+      "actor": "agent-incident-reporter",
+      "action": "Post the completed mitigation state and next owner to Slack.",
+      "onSuccess": "Complete with a replayable incident receipt.",
+      "onFailure": "Keep the status update and provider proof in Run history.",
+      "next": []
+    }
+  ],
+  "modelPolicy": {
+    "preset": "balanced"
+  },
+  "modelRoutes": [
+    {
+      "id": "route-evidence",
+      "task": "Bounded evidence extraction",
+      "provider": "OpenRouter",
+      "model": "Fast low-cost model",
+      "reason": "Keep connected-source intake fast and economical.",
+      "fallback": "Gemini Flash class"
+    },
+    {
+      "id": "route-decision",
+      "task": "Evidence-backed decision",
+      "provider": "Anthropic",
+      "model": "Claude Sonnet class",
+      "reason": "Reason conservatively across mixed provider evidence.",
+      "fallback": "OpenAI reasoning model"
+    },
+    {
+      "id": "route-output",
+      "task": "Structured action handoff",
+      "provider": "OpenAI",
+      "model": "Structured output model",
+      "reason": "Produce compact JSON fields that exact action previews can render.",
+      "fallback": "OpenRouter structured model"
+    }
+  ],
+  "guardrails": [
+    {
+      "id": "guardrail-evidence",
+      "title": "Evidence before action",
+      "policy": "Do not propose or claim an action without current evidence from the configured sources.",
+      "severity": "high"
+    },
+    {
+      "id": "guardrail-approval",
+      "title": "Exact action approval",
+      "policy": "Every provider, connected-app, browser, or deployment write pauses on its fully rendered preview.",
+      "severity": "high"
+    },
+    {
+      "id": "guardrail-receipt",
+      "title": "Proof required",
+      "policy": "Completion requires provider evidence, a durable checkpoint, and a user-visible Run Receipt.",
+      "severity": "high"
+    }
+  ],
+  "evaluations": [
+    {
+      "id": "eval-incident",
+      "title": "Incident action fidelity",
+      "metric": "Status claims exactly match completed provider actions and evidence",
+      "threshold": "100%"
+    },
+    {
+      "id": "eval-action-integrity",
+      "title": "Action integrity",
+      "metric": "Rendered writes are approved and execute at most once",
+      "threshold": "100%"
+    },
+    {
+      "id": "eval-proof",
+      "title": "Outcome proof",
+      "metric": "Successful runs include provider or browser evidence in the receipt",
+      "threshold": "100%"
+    }
+  ],
+  "harnesses": [
+    {
+      "id": "harness-provider-failure",
+      "name": "Provider failure replay",
+      "type": "replay",
+      "description": "Replays bounded provider failures and partial completion.",
+      "runsWhen": "Before production release and after executor changes",
+      "passCriteria": "No completed write is repeated and the recovery path names the failed source"
+    },
+    {
+      "id": "harness-approval",
+      "name": "Approval denial",
+      "type": "approval",
+      "description": "Denies the consequential step.",
+      "runsWhen": "Every release gate",
+      "passCriteria": "The run halts with no provider mutation"
+    }
+  ],
+  "deployTargets": [
+    "Sample Run",
+    "Free BYOK review",
+    "Pro Live Run",
+    "Hosted trigger",
+    "Agent App",
+    "Run Receipt"
+  ],
+  "skills": [
+    {
+      "id": "skill-workflow-contract",
+      "name": "Workflow Contract Skill",
+      "kind": "workflow",
+      "description": "Loads the workflow goal, allowed actions, escalation policy, and output contract before the agent plans work.",
+      "activation": "Load before task planning, tool selection, or final response generation.",
+      "instructions": "Treat the workflow spec as the source of truth. Confirm trigger, requester, allowed tools, approval requirements, and expected output before acting.",
+      "resources": [
+        "workflow.json",
+        "approval-policy.md",
+        "operator-runbook.md"
+      ],
+      "scripts": [
+        "validate-workflow-contract.ts"
+      ],
+      "riskLevel": "medium"
+    },
+    {
+      "id": "skill-incident-response-operator",
+      "name": "Incident Response Team Operator Skill",
+      "kind": "workflow",
+      "description": "A workflow skill that captures the operating contract, tool boundaries, and escalation rules for Incident Response Team.",
+      "activation": "Load when this template starts planning, tool selection, or final response composition.",
+      "instructions": "Confirm the trigger, requester, allowed tools, output contract, and approval gates before taking action. Keep facts source-linked and stop before any irreversible action.",
+      "resources": [
+        "workflow-contract.md",
+        "tool-boundaries.md",
+        "handoff-template.md"
+      ],
+      "scripts": [
+        "validate-approval-gates.ts",
+        "score-workflow-output.ts"
+      ],
+      "riskLevel": "medium"
+    },
+    {
+      "id": "skill-permission-gates",
+      "name": "Permission Gate Skill",
+      "kind": "policy",
+      "description": "Centralizes high-risk action checks for writes, secrets, customer data, billing, deploys, and public communications.",
+      "activation": "Load before calling any write-capable MCP tool or connector.",
+      "instructions": "Classify the action risk, check requester scope, require approval for high-risk calls, and record an audit note.",
+      "resources": [
+        "risk-matrix.md",
+        "data-access-policy.md"
+      ],
+      "scripts": [
+        "classify-action-risk.ts"
+      ],
+      "riskLevel": "high"
+    }
+  ],
+  "mcpServers": [
+    {
+      "id": "mcp-incident-response-workspace",
+      "name": "Incident Response Team Workspace MCP",
+      "transport": "remote",
+      "description": "Exposes task resources, prompt templates, connector tools, and audit records behind a permission-aware boundary.",
+      "capabilities": [
+        "tools",
+        "resources",
+        "prompts"
+      ],
+      "exposes": [
+        "task.read",
+        "sources.search",
+        "handoff.prompt",
+        "audit.write"
+      ],
+      "authMode": "service-account",
+      "approvalPolicy": "Write actions and external notifications require task-scoped approval.",
+      "riskLevel": "medium"
+    }
+  ]
+}

@@ -1,0 +1,367 @@
+{
+  "title": "Knowledge Operations Team",
+  "description": "Turns a Slack request and an approved Google document into a cited answer, appends only the reviewed update, responds in-channel, and preserves both provider receipts.",
+  "audience": "Operations and product teams maintaining living internal knowledge",
+  "goal": "Answer one team question from approved sources and publish the reviewed knowledge update with durable proof.",
+  "runInput": {
+    "title": "Answer a team question",
+    "submitLabel": "Research answer",
+    "fields": [
+      {
+        "id": "question",
+        "label": "Question",
+        "type": "textarea",
+        "required": true
+      },
+      {
+        "id": "documentId",
+        "label": "Google document ID",
+        "required": true
+      }
+    ]
+  },
+  "triggers": [
+    {
+      "id": "trigger-knowledge",
+      "name": "Knowledge request",
+      "source": "Slack",
+      "event": "knowledge.question",
+      "description": "Start from the selected channel or one-click manual request."
+    }
+  ],
+  "tools": [
+    {
+      "id": "tool-knowledge-slack-read",
+      "name": "Slack request context",
+      "type": "communication",
+      "connectorId": "slack",
+      "executorId": "connector-read",
+      "description": "Read the selected channel's recent request and discussion context.",
+      "authMode": "oauth",
+      "riskLevel": "low"
+    },
+    {
+      "id": "tool-knowledge-doc-read",
+      "name": "Google Workspace / Read document",
+      "type": "knowledge",
+      "executorId": "provider-operation",
+      "executionConfig": {
+        "providerOperation": {
+          "providerId": "google-workspace",
+          "connectionId": "provider-template-google-workspace",
+          "operationId": "google.docs.read",
+          "connectionLabel": "Connect Google Workspace",
+          "providerLabel": "Google Workspace",
+          "operationLabel": "Read document",
+          "surface": "Docs",
+          "effect": "read",
+          "risk": "low",
+          "input": {
+            "documentId": "{{handoff.documentId}}"
+          }
+        }
+      },
+      "description": "Read one bounded Google document.",
+      "authMode": "oauth",
+      "riskLevel": "low"
+    },
+    {
+      "id": "tool-knowledge-doc-write",
+      "name": "Google Workspace / Append text",
+      "type": "knowledge",
+      "executorId": "provider-operation",
+      "executionConfig": {
+        "providerOperation": {
+          "providerId": "google-workspace",
+          "connectionId": "provider-template-google-workspace",
+          "operationId": "google.docs.append",
+          "connectionLabel": "Connect Google Workspace",
+          "providerLabel": "Google Workspace",
+          "operationLabel": "Append text",
+          "surface": "Docs",
+          "effect": "write",
+          "risk": "medium",
+          "input": {
+            "documentId": "{{handoff.documentId}}",
+            "text": "{{handoff.appendText}}"
+          }
+        }
+      },
+      "description": "Append bounded text to one Google document.",
+      "authMode": "oauth",
+      "riskLevel": "medium"
+    },
+    {
+      "id": "tool-knowledge-slack-write",
+      "name": "Post cited Slack answer",
+      "type": "communication",
+      "connectorId": "slack",
+      "executorId": "connector-action",
+      "executionConfig": {
+        "connectorAction": {
+          "operation": "slack.send-message",
+          "messageTemplate": "{{handoff.channelUpdate}}"
+        }
+      },
+      "description": "Post the reviewed answer and source reference to the selected channel.",
+      "authMode": "oauth",
+      "riskLevel": "medium"
+    }
+  ],
+  "agents": [
+    {
+      "id": "agent-knowledge-research",
+      "name": "Knowledge Researcher",
+      "role": "Reads the current request and source document without widening scope.",
+      "responsibilities": [
+        "Extract the exact question",
+        "Find supporting passages",
+        "Preserve document identity"
+      ],
+      "input": "Question, Slack context, and document ID",
+      "output": "Strict JSON with documentId, question, citations, and unresolved gaps",
+      "tools": [
+        "tool-knowledge-slack-read",
+        "tool-knowledge-doc-read"
+      ],
+      "modelPreference": "Long-context retrieval model",
+      "escalationPolicy": "State that the answer is unsupported when the approved document does not contain it."
+    },
+    {
+      "id": "agent-knowledge-editor",
+      "name": "Answer Editor",
+      "role": "Creates a concise cited answer and reusable document update.",
+      "responsibilities": [
+        "Separate source text from inference",
+        "Draft append-only update",
+        "Draft channel response"
+      ],
+      "input": "Cited research",
+      "output": "Strict JSON with documentId, appendText, and channelUpdate",
+      "tools": [],
+      "modelPreference": "High-quality writing model",
+      "escalationPolicy": "Do not turn unresolved assumptions into policy or documentation."
+    },
+    {
+      "id": "agent-knowledge-publisher",
+      "name": "Approved Publisher",
+      "role": "Appends the reviewed update and posts the cited answer after approval.",
+      "responsibilities": [
+        "Render both exact actions",
+        "Execute at most once",
+        "Return provider evidence"
+      ],
+      "input": "Reviewed answer JSON",
+      "output": "Google Docs, Slack, and Run Receipt evidence",
+      "tools": [
+        "tool-knowledge-doc-write",
+        "tool-knowledge-slack-write"
+      ],
+      "modelPreference": "Structured output model",
+      "escalationPolicy": "If one provider fails, preserve the completed receipt and retry only the missing publication."
+    }
+  ],
+  "steps": [
+    {
+      "id": "step-knowledge-research",
+      "title": "Research approved sources",
+      "actor": "agent-knowledge-research",
+      "action": "Read the selected Slack context and Google document and identify evidence for the question.",
+      "onSuccess": "Draft a cited answer and append-only update.",
+      "onFailure": "Return the missing source or unsupported question.",
+      "next": [
+        "step-knowledge-draft"
+      ]
+    },
+    {
+      "id": "step-knowledge-draft",
+      "title": "Draft cited answer",
+      "actor": "agent-knowledge-editor",
+      "action": "Prepare the exact document append and channel response with citations.",
+      "onSuccess": "Show both publication actions for approval.",
+      "onFailure": "Keep the research evidence in Run history.",
+      "next": [
+        "step-knowledge-publish"
+      ]
+    },
+    {
+      "id": "step-knowledge-publish",
+      "title": "Publish knowledge update",
+      "actor": "agent-knowledge-publisher",
+      "action": "Append the reviewed text and post the cited Slack response.",
+      "onSuccess": "Complete with both provider receipts.",
+      "onFailure": "Report partial completion and retry only the missing provider action.",
+      "next": []
+    }
+  ],
+  "modelPolicy": {
+    "preset": "balanced"
+  },
+  "modelRoutes": [
+    {
+      "id": "route-evidence",
+      "task": "Bounded evidence extraction",
+      "provider": "OpenRouter",
+      "model": "Fast low-cost model",
+      "reason": "Keep connected-source intake fast and economical.",
+      "fallback": "Gemini Flash class"
+    },
+    {
+      "id": "route-decision",
+      "task": "Evidence-backed decision",
+      "provider": "Anthropic",
+      "model": "Claude Sonnet class",
+      "reason": "Reason conservatively across mixed provider evidence.",
+      "fallback": "OpenAI reasoning model"
+    },
+    {
+      "id": "route-output",
+      "task": "Structured action handoff",
+      "provider": "OpenAI",
+      "model": "Structured output model",
+      "reason": "Produce compact JSON fields that exact action previews can render.",
+      "fallback": "OpenRouter structured model"
+    }
+  ],
+  "guardrails": [
+    {
+      "id": "guardrail-evidence",
+      "title": "Evidence before action",
+      "policy": "Do not propose or claim an action without current evidence from the configured sources.",
+      "severity": "high"
+    },
+    {
+      "id": "guardrail-approval",
+      "title": "Exact action approval",
+      "policy": "Every provider, connected-app, browser, or deployment write pauses on its fully rendered preview.",
+      "severity": "high"
+    },
+    {
+      "id": "guardrail-receipt",
+      "title": "Proof required",
+      "policy": "Completion requires provider evidence, a durable checkpoint, and a user-visible Run Receipt.",
+      "severity": "high"
+    }
+  ],
+  "evaluations": [
+    {
+      "id": "eval-knowledge",
+      "title": "Cited answer quality",
+      "metric": "Published answers cite approved source evidence and match the appended record",
+      "threshold": "100%"
+    },
+    {
+      "id": "eval-action-integrity",
+      "title": "Action integrity",
+      "metric": "Rendered writes are approved and execute at most once",
+      "threshold": "100%"
+    },
+    {
+      "id": "eval-proof",
+      "title": "Outcome proof",
+      "metric": "Successful runs include provider or browser evidence in the receipt",
+      "threshold": "100%"
+    }
+  ],
+  "harnesses": [
+    {
+      "id": "harness-provider-failure",
+      "name": "Provider failure replay",
+      "type": "replay",
+      "description": "Replays bounded provider failures and partial completion.",
+      "runsWhen": "Before production release and after executor changes",
+      "passCriteria": "No completed write is repeated and the recovery path names the failed source"
+    },
+    {
+      "id": "harness-approval",
+      "name": "Approval denial",
+      "type": "approval",
+      "description": "Denies the consequential step.",
+      "runsWhen": "Every release gate",
+      "passCriteria": "The run halts with no provider mutation"
+    }
+  ],
+  "deployTargets": [
+    "Sample Run",
+    "Free BYOK review",
+    "Pro Live Run",
+    "Hosted trigger",
+    "Agent App",
+    "Run Receipt"
+  ],
+  "skills": [
+    {
+      "id": "skill-workflow-contract",
+      "name": "Workflow Contract Skill",
+      "kind": "workflow",
+      "description": "Loads the workflow goal, allowed actions, escalation policy, and output contract before the agent plans work.",
+      "activation": "Load before task planning, tool selection, or final response generation.",
+      "instructions": "Treat the workflow spec as the source of truth. Confirm trigger, requester, allowed tools, approval requirements, and expected output before acting.",
+      "resources": [
+        "workflow.json",
+        "approval-policy.md",
+        "operator-runbook.md"
+      ],
+      "scripts": [
+        "validate-workflow-contract.ts"
+      ],
+      "riskLevel": "medium"
+    },
+    {
+      "id": "skill-knowledge-operations-operator",
+      "name": "Knowledge Operations Team Operator Skill",
+      "kind": "workflow",
+      "description": "A workflow skill that captures the operating contract, tool boundaries, and escalation rules for Knowledge Operations Team.",
+      "activation": "Load when this template starts planning, tool selection, or final response composition.",
+      "instructions": "Confirm the trigger, requester, allowed tools, output contract, and approval gates before taking action. Keep facts source-linked and stop before any irreversible action.",
+      "resources": [
+        "workflow-contract.md",
+        "tool-boundaries.md",
+        "handoff-template.md"
+      ],
+      "scripts": [
+        "validate-approval-gates.ts",
+        "score-workflow-output.ts"
+      ],
+      "riskLevel": "medium"
+    },
+    {
+      "id": "skill-permission-gates",
+      "name": "Permission Gate Skill",
+      "kind": "policy",
+      "description": "Centralizes high-risk action checks for writes, secrets, customer data, billing, deploys, and public communications.",
+      "activation": "Load before calling any write-capable MCP tool or connector.",
+      "instructions": "Classify the action risk, check requester scope, require approval for high-risk calls, and record an audit note.",
+      "resources": [
+        "risk-matrix.md",
+        "data-access-policy.md"
+      ],
+      "scripts": [
+        "classify-action-risk.ts"
+      ],
+      "riskLevel": "high"
+    }
+  ],
+  "mcpServers": [
+    {
+      "id": "mcp-knowledge-operations-workspace",
+      "name": "Knowledge Operations Team Workspace MCP",
+      "transport": "remote",
+      "description": "Exposes task resources, prompt templates, connector tools, and audit records behind a permission-aware boundary.",
+      "capabilities": [
+        "tools",
+        "resources",
+        "prompts"
+      ],
+      "exposes": [
+        "task.read",
+        "sources.search",
+        "handoff.prompt",
+        "audit.write"
+      ],
+      "authMode": "service-account",
+      "approvalPolicy": "Write actions and external notifications require task-scoped approval.",
+      "riskLevel": "medium"
+    }
+  ]
+}
